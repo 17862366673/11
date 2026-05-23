@@ -1,0 +1,171 @@
+diff --git a/1-3.patch b/1-3.patch
+index 784daa0..ca3de6a 100644
+--- a/1-3.patch
++++ b/1-3.patch
+@@ -14,3 +14,78 @@ diff --git a/solon/src/main/java/org/noear/solon/core/BeanContainer.java b/solon
+                  beanHashPublish(type, wrap);
+              }
+          } finally {
++diff --git a/solon/src/test/java/org/noear/solon/core/BeanContainerPutWrapTest.java b/solon/src/test/java/org/noear/solon/core/BeanContainerPutWrapTest.java
++new file mode 100644
++--- /dev/null
+++++ b/solon/src/test/java/org/noear/solon/core/BeanContainerPutWrapTest.java
++@@ -0,0 +1,79 @@
+++package org.noear.solon.core;
+++
+++import org.junit.jupiter.api.Test;
+++
+++import java.util.List;
+++
+++import static org.junit.jupiter.api.Assertions.assertEquals;
+++import static org.junit.jupiter.api.Assertions.assertSame;
+++import static org.junit.jupiter.api.Assertions.assertTrue;
+++
+++class BeanContainerPutWrapTest {
+++    @Test
+++    void shouldPreferHigherIndexBeanForType() {
+++        AppContext context = new AppContext(new Props());
+++        BeanWrap low = wrap(context, new LowRankService(), 1);
+++        BeanWrap high = wrap(context, new HighRankService(), 10);
+++
+++        context.putWrap(Service.class, low);
+++        context.putWrap(Service.class, high);
+++
+++        assertSame(high, context.getWrap(Service.class));
+++    }
+++
+++    @Test
+++    void shouldKeepFirstTypeBeanWhenNewBeanIndexIsNotHigher() {
+++        AppContext context = new AppContext(new Props());
+++        BeanWrap first = wrap(context, new LowRankService(), 10);
+++        BeanWrap second = wrap(context, new HighRankService(), 10);
+++
+++        context.putWrap(Service.class, first);
+++        context.putWrap(Service.class, second);
+++
+++        assertSame(first, context.getWrap(Service.class));
+++    }
+++
+++    @Test
+++    void shouldKeepNameRegistrationAndWrapListBehavior() {
+++        AppContext context = new AppContext(new Props());
+++        BeanWrap low = wrap(context, new LowRankService(), 1);
+++        BeanWrap high = wrap(context, new HighRankService(), 10);
+++
+++        context.putWrap("lowService", low);
+++        context.putWrap("highService", high);
+++        context.putWrap(Service.class, low);
+++        context.putWrap(Service.class, high);
+++
+++        assertSame(low, context.getWrap("lowService"));
+++        assertSame(high, context.getWrap("highService"));
+++
+++        List<BeanWrap> wraps = context.getWrapsOfType(Service.class);
+++        assertEquals(2, wraps.size());
+++        assertTrue(wraps.contains(low));
+++        assertTrue(wraps.contains(high));
+++    }
+++
+++    private BeanWrap wrap(AppContext context, Service service, int index) {
+++        BeanWrap wrap = new BeanWrap(context, service.getClass(), service);
+++        wrap.indexSet(index);
+++        return wrap;
+++    }
+++
+++    interface Service {
+++    }
+++
+++    static class LowRankService implements Service {
+++    }
+++
+++    static class HighRankService implements Service {
+++    }
+++}
+diff --git a/2.2.patch b/2.2.patch
+index e69de29..d97c76f 100644
+--- a/2.2.patch
++++ b/2.2.patch
+@@ -0,0 +1,83 @@
++diff --git a/1-3.patch b/1-3.patch
++index 784daa0..ca3de6a 100644
++--- a/1-3.patch
+++++ b/1-3.patch
++@@ -14,3 +14,78 @@ diff --git a/solon/src/main/java/org/noear/solon/core/BeanContainer.java b/solon
++                  beanHashPublish(type, wrap);
++              }
++          } finally {
+++diff --git a/solon/src/test/java/org/noear/solon/core/BeanContainerPutWrapTest.java b/solon/src/test/java/org/noear/solon/core/BeanContainerPutWrapTest.java
+++new file mode 100644
+++--- /dev/null
++++++ b/solon/src/test/java/org/noear/solon/core/BeanContainerPutWrapTest.java
+++@@ -0,0 +1,79 @@
++++package org.noear.solon.core;
++++
++++import org.junit.jupiter.api.Test;
++++
++++import java.util.List;
++++
++++import static org.junit.jupiter.api.Assertions.assertEquals;
++++import static org.junit.jupiter.api.Assertions.assertSame;
++++import static org.junit.jupiter.api.Assertions.assertTrue;
++++
++++class BeanContainerPutWrapTest {
++++    @Test
++++    void shouldPreferHigherIndexBeanForType() {
++++        AppContext context = new AppContext(new Props());
++++        BeanWrap low = wrap(context, new LowRankService(), 1);
++++        BeanWrap high = wrap(context, new HighRankService(), 10);
++++
++++        context.putWrap(Service.class, low);
++++        context.putWrap(Service.class, high);
++++
++++        assertSame(high, context.getWrap(Service.class));
++++    }
++++
++++    @Test
++++    void shouldKeepFirstTypeBeanWhenNewBeanIndexIsNotHigher() {
++++        AppContext context = new AppContext(new Props());
++++        BeanWrap first = wrap(context, new LowRankService(), 10);
++++        BeanWrap second = wrap(context, new HighRankService(), 10);
++++
++++        context.putWrap(Service.class, first);
++++        context.putWrap(Service.class, second);
++++
++++        assertSame(first, context.getWrap(Service.class));
++++    }
++++
++++    @Test
++++    void shouldKeepNameRegistrationAndWrapListBehavior() {
++++        AppContext context = new AppContext(new Props());
++++        BeanWrap low = wrap(context, new LowRankService(), 1);
++++        BeanWrap high = wrap(context, new HighRankService(), 10);
++++
++++        context.putWrap("lowService", low);
++++        context.putWrap("highService", high);
++++        context.putWrap(Service.class, low);
++++        context.putWrap(Service.class, high);
++++
++++        assertSame(low, context.getWrap("lowService"));
++++        assertSame(high, context.getWrap("highService"));
++++
++++        List<BeanWrap> wraps = context.getWrapsOfType(Service.class);
++++        assertEquals(2, wraps.size());
++++        assertTrue(wraps.contains(low));
++++        assertTrue(wraps.contains(high));
++++    }
++++
++++    private BeanWrap wrap(AppContext context, Service service, int index) {
++++        BeanWrap wrap = new BeanWrap(context, service.getClass(), service);
++++        wrap.indexSet(index);
++++        return wrap;
++++    }
++++
++++    interface Service {
++++    }
++++
++++    static class LowRankService implements Service {
++++    }
++++
++++    static class HighRankService implements Service {
++++    }
++++}
