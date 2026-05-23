@@ -1,0 +1,45 @@
+diff --git a/1-3.patch b/1-3.patch
+index 784daa0..e69de29 100644
+--- a/1-3.patch
++++ b/1-3.patch
+@@ -1,16 +0,0 @@
+-diff --git a/solon/src/main/java/org/noear/solon/core/BeanContainer.java b/solon/src/main/java/org/noear/solon/core/BeanContainer.java
+---- a/solon/src/main/java/org/noear/solon/core/BeanContainer.java
+-+++ b/solon/src/main/java/org/noear/solon/core/BeanContainer.java
+-@@ -508,9 +508,11 @@ public abstract class BeanContainer {
+-         //
+-         SYNC_LOCK.lock();
+-         try {
+--            if (beanWrapsOfType.containsKey(type) == false) {
+-+            BeanWrap existing = beanWrapsOfType.get(type);
+-+
+-+            if (existing == null || wrap.index() > existing.index()) {
+-                 beanWrapsOfType.put(type, wrap);
+-                 beanWrapSet.add(wrap);
+-                 beanHashPublish(type, wrap);
+-             }
+-         } finally {
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/SwaggerConfig.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/SwaggerConfig.java
+index 87a3ae6..efd2e7e 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/SwaggerConfig.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/SwaggerConfig.java
+@@ -4,8 +4,10 @@ import io.swagger.v3.oas.models.OpenAPI;
+ import io.swagger.v3.oas.models.info.Info;
+ import org.springdoc.core.models.GroupedOpenApi;
+ import org.springframework.beans.factory.annotation.Value;
++import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+ import org.springframework.context.annotation.Bean;
+ import org.springframework.context.annotation.Configuration;
++import org.springframework.context.annotation.Profile;
+ 
+ /**
+  * SpringDoc Swagger 配置
+@@ -15,6 +17,8 @@ import org.springframework.context.annotation.Configuration;
+  * @author PONY
+  */
+ @Configuration
++@Profile({"dev", "docker"})
++@ConditionalOnProperty(name = "springdoc.api-docs.enabled", havingValue = "true")
+ public class SwaggerConfig {
+     /**
+      * 文档定义

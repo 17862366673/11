@@ -1,0 +1,114 @@
+diff --git a/1-3.patch b/1-3.patch
+index 784daa0..e69de29 100644
+--- a/1-3.patch
++++ b/1-3.patch
+@@ -1,16 +0,0 @@
+-diff --git a/solon/src/main/java/org/noear/solon/core/BeanContainer.java b/solon/src/main/java/org/noear/solon/core/BeanContainer.java
+---- a/solon/src/main/java/org/noear/solon/core/BeanContainer.java
+-+++ b/solon/src/main/java/org/noear/solon/core/BeanContainer.java
+-@@ -508,9 +508,11 @@ public abstract class BeanContainer {
+-         //
+-         SYNC_LOCK.lock();
+-         try {
+--            if (beanWrapsOfType.containsKey(type) == false) {
+-+            BeanWrap existing = beanWrapsOfType.get(type);
+-+
+-+            if (existing == null || wrap.index() > existing.index()) {
+-                 beanWrapsOfType.put(type, wrap);
+-                 beanWrapSet.add(wrap);
+-                 beanHashPublish(type, wrap);
+-             }
+-         } finally {
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/aop/OperationLogAspect.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/aop/OperationLogAspect.java
+index 265b684..6233815 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/aop/OperationLogAspect.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/aop/OperationLogAspect.java
+@@ -2,6 +2,7 @@ package com.ujcms.cms.core.aop;
+ 
+ import com.fasterxml.jackson.core.JsonProcessingException;
+ import com.ujcms.cms.core.domain.OperationLog;
++import com.ujcms.cms.core.domain.OperationLogExt;
+ import com.ujcms.cms.core.domain.User;
+ import com.ujcms.cms.core.service.OperationLogService;
+ import com.ujcms.cms.core.service.UserService;
+@@ -57,7 +58,7 @@ public class OperationLogAspect {
+         OperationLog bean = operationLog(joinPoint);
+         bean.setResponseEntity(Constants.MAPPER.writeValueAsString(result));
+         bean.setStatus(OperationLog.STATUS_SUCCESS);
+-        service.asyncInsert(bean, bean.getExt());
++        service.asyncInsert(bean, copyExt(bean));
+     }
+ 
+     @AfterThrowing(pointcut = "pointcut()", throwing = "exception")
+@@ -65,16 +66,13 @@ public class OperationLogAspect {
+         OperationLog bean = operationLog(joinPoint);
+         bean.setResponseEntity(ExceptionUtils.getStackTrace(exception));
+         bean.setStatus(OperationLog.STATUS_FAILURE);
+-        service.asyncInsert(bean, bean.getExt());
++        service.asyncInsert(bean, copyExt(bean));
+     }
+ 
+     private OperationLog operationLog(JoinPoint joinPoint) throws JsonProcessingException {
+         ServletRequestAttributes attributes = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
+-        if (attributes == null) {
+-            throw new IllegalStateException("RequestAttributes not exist!");
+-        }
+-        HttpServletRequest request = attributes.getRequest();
+-        User user = Optional.ofNullable(Contexts.findCurrentUser()).orElse(userService.anonymous());
++        HttpServletRequest request = attributes != null ? attributes.getRequest() : null;
++        User user = Optional.ofNullable(Contexts.findCurrentUser()).orElseGet(() -> userService.anonymous());
+ 
+         MethodSignature signature = (MethodSignature) joinPoint.getSignature();
+         Method method = signature.getMethod();
+@@ -85,22 +83,29 @@ public class OperationLogAspect {
+         bean.setModule(annotation.module());
+         bean.setName(annotation.module() + "." + annotation.operation());
+         String deleteSiteName = "site.delete";
+-        // 删除站点时，必须把日志记录在默认站点上，否则会出现siteId不存在的错误
+         if (deleteSiteName.equalsIgnoreCase(bean.getName())) {
+-            bean.setSiteId(Contexts.getCurrentSite().getConfig().getDefaultSiteId());
++            bean.setSiteId(Optional.ofNullable(Contexts.findCurrentSite())
++                    .map(site -> site.getConfig().getDefaultSiteId()).orElse(0L));
+         } else {
+-            bean.setSiteId(Contexts.getCurrentSiteId());
++            bean.setSiteId(Optional.ofNullable(Contexts.findCurrentSite())
++                    .map(com.ujcms.cms.core.domain.Site::getId).orElse(0L));
+         }
+         bean.setType(annotation.type().getType());
+         bean.setUserId(user.getId());
+ 
+-        bean.setRequestMethod(request.getMethod());
+-        bean.setIp(Servlets.getRemoteAddr(request, props.getIpProxyDepth()));
++        if (request != null) {
++            bean.setRequestMethod(request.getMethod());
++            bean.setIp(Servlets.getRemoteAddr(request, props.getIpProxyDepth()));
++            bean.setRequestUrl(request.getRequestURL().toString());
++        } else {
++            bean.setRequestMethod("UNKNOWN");
++            bean.setIp("127.0.0.1");
++            bean.setRequestUrl("UNKNOWN");
++        }
++
+         bean.setAudit(user.isAuditObject());
+         bean.setStatus(OperationLog.STATUS_SUCCESS);
+ 
+-        bean.setRequestUrl(request.getRequestURL().toString());
+-
+         Object[] args = joinPoint.getArgs();
+         Parameter[] params = method.getParameters();
+         for (int i = 0, len = params.length; i < len; i += 1) {
+@@ -111,4 +116,14 @@ public class OperationLogAspect {
+         }
+         return bean;
+     }
++
++    private OperationLogExt copyExt(OperationLog bean) {
++        OperationLogExt source = bean.getExt();
++        OperationLogExt ext = new OperationLogExt();
++        ext.setRequestUrl(source.getRequestUrl());
++        ext.setRequestBody(source.getRequestBody());
++        ext.setResponseEntity(source.getResponseEntity());
++        ext.setExceptionStack(source.getExceptionStack());
++        return ext;
++    }
+ }

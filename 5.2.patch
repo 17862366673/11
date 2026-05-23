@@ -1,0 +1,97 @@
+diff --git a/1-3.patch b/1-3.patch
+index 784daa0..e69de29 100644
+--- a/1-3.patch
++++ b/1-3.patch
+@@ -1,16 +0,0 @@
+-diff --git a/solon/src/main/java/org/noear/solon/core/BeanContainer.java b/solon/src/main/java/org/noear/solon/core/BeanContainer.java
+---- a/solon/src/main/java/org/noear/solon/core/BeanContainer.java
+-+++ b/solon/src/main/java/org/noear/solon/core/BeanContainer.java
+-@@ -508,9 +508,11 @@ public abstract class BeanContainer {
+-         //
+-         SYNC_LOCK.lock();
+-         try {
+--            if (beanWrapsOfType.containsKey(type) == false) {
+-+            BeanWrap existing = beanWrapsOfType.get(type);
+-+
+-+            if (existing == null || wrap.index() > existing.index()) {
+-                 beanWrapsOfType.put(type, wrap);
+-                 beanWrapSet.add(wrap);
+-                 beanHashPublish(type, wrap);
+-             }
+-         } finally {
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/MyBatisConfig.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/MyBatisConfig.java
+index beb8d0f..bc2b00d 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/MyBatisConfig.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/MyBatisConfig.java
+@@ -17,7 +17,11 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+ import org.springframework.context.annotation.Bean;
+ import org.springframework.context.annotation.Configuration;
+ import org.springframework.context.annotation.DependsOn;
++import org.springframework.context.annotation.Primary;
+ import org.springframework.core.io.ResourceLoader;
++import org.springframework.jdbc.support.JdbcTransactionManager;
++import org.springframework.transaction.PlatformTransactionManager;
++import org.springframework.transaction.annotation.EnableTransactionManagement;
+ 
+ import javax.sql.DataSource;
+ import java.util.Properties;
+@@ -31,6 +35,7 @@ import static com.ujcms.common.db.identifier.SnowflakeSequence.MAX_WORKER_ID;
+  * @author PONY
+  */
+ @Configuration
++@EnableTransactionManagement
+ public class MyBatisConfig {
+     /**
+      * 雪花算法ID生成器
+@@ -62,6 +67,12 @@ public class MyBatisConfig {
+                 .register(String.class, JdbcType.OTHER, new JsonStringTypeHandler(configuration));
+     }
+ 
++    @Bean(name = "transactionManager")
++    @Primary
++    public PlatformTransactionManager transactionManager(DataSource dataSource) {
++        return new JdbcTransactionManager(dataSource);
++    }
++
+     /**
+      * 多数据库支持
+      */
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/SwaggerConfig.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/SwaggerConfig.java
+index 87a3ae6..dff2883 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/SwaggerConfig.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/SwaggerConfig.java
+@@ -4,17 +4,34 @@ import io.swagger.v3.oas.models.OpenAPI;
+ import io.swagger.v3.oas.models.info.Info;
+ import org.springdoc.core.models.GroupedOpenApi;
+ import org.springframework.beans.factory.annotation.Value;
++import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+ import org.springframework.context.annotation.Bean;
+ import org.springframework.context.annotation.Configuration;
++import org.springframework.context.annotation.Profile;
+ 
+ /**
+  * SpringDoc Swagger 配置
+  * <p>
++ * 多环境支持：
++ * <ul>
++ *   <li>开发环境(dev)：启用 Swagger 文档，便于接口调试</li>
++ *   <li>Docker环境(docker)：启用 Swagger 文档，便于容器化部署调试</li>
++ *   <li>生产环境(prod)：禁用 Swagger 文档，避免接口信息泄露</li>
++ * </ul>
++ * <p>
++ * 启用条件：
++ * <ul>
++ *   <li>Profile 为 dev 或 docker</li>
++ *   <li>配置项 springdoc.api-docs.enabled=true</li>
++ * </ul>
++ *
+  * <a href="https://github.com/springdoc/springdoc-openapi-demos/blob/master/springdoc-openapi-spring-boot-2-webmvc/src/main/java/org/springdoc/demo/app2/Application.java">springdoc-openapi Application.java</a>
+  *
+  * @author PONY
+  */
+ @Configuration
++@Profile({"dev", "docker"})
++@ConditionalOnProperty(name = "springdoc.api-docs.enabled", havingValue = "true", matchIfMissing = false)
+ public class SwaggerConfig {
+     /**
+      * 文档定义

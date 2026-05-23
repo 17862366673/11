@@ -1,0 +1,1350 @@
+diff --git a/1-3.patch b/1-3.patch
+index 784daa0..e69de29 100644
+--- a/1-3.patch
++++ b/1-3.patch
+@@ -1,16 +0,0 @@
+-diff --git a/solon/src/main/java/org/noear/solon/core/BeanContainer.java b/solon/src/main/java/org/noear/solon/core/BeanContainer.java
+---- a/solon/src/main/java/org/noear/solon/core/BeanContainer.java
+-+++ b/solon/src/main/java/org/noear/solon/core/BeanContainer.java
+-@@ -508,9 +508,11 @@ public abstract class BeanContainer {
+-         //
+-         SYNC_LOCK.lock();
+-         try {
+--            if (beanWrapsOfType.containsKey(type) == false) {
+-+            BeanWrap existing = beanWrapsOfType.get(type);
+-+
+-+            if (existing == null || wrap.index() > existing.index()) {
+-                 beanWrapsOfType.put(type, wrap);
+-                 beanWrapSet.add(wrap);
+-                 beanHashPublish(type, wrap);
+-             }
+-         } finally {
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/ContextConfig.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/ContextConfig.java
+index 474e188..1cab1fb 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/ContextConfig.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/ContextConfig.java
+@@ -19,13 +19,10 @@ import org.springframework.core.io.ResourceLoader;
+ import java.io.IOException;
+ import java.io.InputStream;
+ 
+-/**
+- * ContextConfig
+- *
+- * @author PONY
+- */
++import static com.ujcms.cms.core.MyBatisConfig.PRIMARY_SQL_SESSION_FACTORY;
++
+ @Configuration
+-@MapperScan("com.ujcms.cms.core.mapper")
++@MapperScan(basePackages = "com.ujcms.cms.core.mapper", sqlSessionFactoryRef = PRIMARY_SQL_SESSION_FACTORY)
+ public class ContextConfig implements InitializingBean {
+     private final SiteService siteService;
+     private final ChannelService channelService;
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/MyBatisConfig.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/MyBatisConfig.java
+index beb8d0f..0c29bf1 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/MyBatisConfig.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/MyBatisConfig.java
+@@ -10,14 +10,22 @@ import com.ujcms.cms.core.support.DataScriptInitializer;
+ import com.ujcms.common.db.JsonStringTypeHandler;
+ import com.ujcms.common.db.identifier.SnowflakeSequence;
+ import org.apache.ibatis.mapping.VendorDatabaseIdProvider;
++import org.apache.ibatis.session.SqlSessionFactory;
+ import org.apache.ibatis.type.JdbcType;
+ import org.apache.ibatis.type.TypeHandler;
++import org.mybatis.spring.SqlSessionFactoryBean;
++import org.mybatis.spring.SqlSessionTemplate;
+ import org.mybatis.spring.boot.autoconfigure.ConfigurationCustomizer;
++import org.springframework.beans.factory.annotation.Qualifier;
+ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+ import org.springframework.context.annotation.Bean;
+ import org.springframework.context.annotation.Configuration;
+ import org.springframework.context.annotation.DependsOn;
++import org.springframework.context.annotation.Primary;
+ import org.springframework.core.io.ResourceLoader;
++import org.springframework.jdbc.datasource.DataSourceTransactionManager;
++import org.springframework.transaction.PlatformTransactionManager;
++import org.springframework.transaction.annotation.EnableTransactionManagement;
+ 
+ import javax.sql.DataSource;
+ import java.util.Properties;
+@@ -25,16 +33,16 @@ import java.util.Properties;
+ import static com.ujcms.common.db.identifier.SnowflakeSequence.MAX_DATACENTER_ID;
+ import static com.ujcms.common.db.identifier.SnowflakeSequence.MAX_WORKER_ID;
+ 
+-/**
+- * MyBatis 配置
+- *
+- * @author PONY
+- */
+ @Configuration
++@EnableTransactionManagement
+ public class MyBatisConfig {
+-    /**
+-     * 雪花算法ID生成器
+-     */
++
++    public static final String PRIMARY_TM = "transactionManager";
++    public static final String EXT_TM = "extTransactionManager";
++    public static final String PRIMARY_SQL_SESSION_FACTORY = "sqlSessionFactory";
++    public static final String EXT_SQL_SESSION_FACTORY = "extSqlSessionFactory";
++    public static final String EXT_SQL_SESSION_TEMPLATE = "extSqlSessionTemplate";
++
+     @Bean
+     public SnowflakeSequence snowflakeSequence(Props props) {
+         int datacenterId = props.getDatacenterId();
+@@ -45,26 +53,70 @@ public class MyBatisConfig {
+         return new SnowflakeSequence(null);
+     }
+ 
+-    /**
+-     * 数值型 boolean 类型处理
+-     */
+     @Bean
+     public TypeHandler<Boolean> charBooleanTypeHandler() {
+         return new CharBooleanTypeHandler();
+     }
+ 
+-    /**
+-     * JSON 转 String 类型处理
+-     */
+     @Bean
+     public ConfigurationCustomizer mybatisConfigurationCustomizer() {
+         return configuration -> configuration.getTypeHandlerRegistry()
+                 .register(String.class, JdbcType.OTHER, new JsonStringTypeHandler(configuration));
+     }
+ 
+-    /**
+-     * 多数据库支持
+-     */
++    @Bean(name = PRIMARY_SQL_SESSION_FACTORY)
++    @Primary
++    public SqlSessionFactory sqlSessionFactory(@Qualifier(DataSourceConfig.PRIMARY_DS) DataSource dataSource,
++                                               VendorDatabaseIdProvider databaseIdProvider) throws Exception {
++        SqlSessionFactoryBean bean = new SqlSessionFactoryBean();
++        bean.setDataSource(dataSource);
++        bean.setDatabaseIdProvider(databaseIdProvider);
++        org.apache.ibatis.session.Configuration configuration = new org.apache.ibatis.session.Configuration();
++        configuration.getTypeHandlerRegistry().register(String.class, JdbcType.OTHER, new JsonStringTypeHandler(configuration));
++        configuration.setMapUnderscoreToCamelCase(true);
++        bean.setConfiguration(configuration);
++        return bean.getObject();
++    }
++
++    @Bean(name = EXT_SQL_SESSION_FACTORY)
++    public SqlSessionFactory extSqlSessionFactory(@Qualifier(DataSourceConfig.EXT_DS) DataSource extDataSource,
++                                                  VendorDatabaseIdProvider databaseIdProvider) throws Exception {
++        SqlSessionFactoryBean bean = new SqlSessionFactoryBean();
++        bean.setDataSource(extDataSource);
++        bean.setDatabaseIdProvider(databaseIdProvider);
++        org.apache.ibatis.session.Configuration configuration = new org.apache.ibatis.session.Configuration();
++        configuration.getTypeHandlerRegistry().register(String.class, JdbcType.OTHER, new JsonStringTypeHandler(configuration));
++        configuration.setMapUnderscoreToCamelCase(true);
++        bean.setConfiguration(configuration);
++        return bean.getObject();
++    }
++
++    @Bean
++    @Primary
++    public SqlSessionTemplate sqlSessionTemplate(
++            @Qualifier(PRIMARY_SQL_SESSION_FACTORY) SqlSessionFactory sqlSessionFactory) {
++        return new SqlSessionTemplate(sqlSessionFactory);
++    }
++
++    @Bean(EXT_SQL_SESSION_TEMPLATE)
++    public SqlSessionTemplate extSqlSessionTemplate(
++            @Qualifier(EXT_SQL_SESSION_FACTORY) SqlSessionFactory extSqlSessionFactory) {
++        return new SqlSessionTemplate(extSqlSessionFactory);
++    }
++
++    @Bean(name = PRIMARY_TM)
++    @Primary
++    public PlatformTransactionManager transactionManager(
++            @Qualifier(DataSourceConfig.PRIMARY_DS) DataSource dataSource) {
++        return new DataSourceTransactionManager(dataSource);
++    }
++
++    @Bean(name = EXT_TM)
++    public PlatformTransactionManager extTransactionManager(
++            @Qualifier(DataSourceConfig.EXT_DS) DataSource extDataSource) {
++        return new DataSourceTransactionManager(extDataSource);
++    }
++
+     @Bean
+     public VendorDatabaseIdProvider databaseIdProvider() {
+         VendorDatabaseIdProvider databaseIdProvider = new VendorDatabaseIdProvider();
+@@ -76,28 +128,20 @@ public class MyBatisConfig {
+         properties.put("Oracle", "oracle");
+         properties.put("SQL Server", "sqlserver");
+         properties.put("DB2", "db2");
+-        // 达梦
+         properties.put("DM DBMS", "dm");
+-        // 人大金仓的名称是KingbaseES，判断规则为contains，只要包含部分字符串即可。
+-        // 为防止金仓改变ES名称或还有其它类似产品线，此处判断包含kingbase，而不判断KingbaseES
+         properties.put("Kingbase", "kingbase");
+-        // 南大通用
+         properties.put("GBase", "gbase");
+-        // 神州通用
+         properties.put("OSCAR", "oscar");
+-
+         databaseIdProvider.setProperties(properties);
+         return databaseIdProvider;
+     }
+ 
+-    /**
+-     * 数据初始化
+-     */
+     @Bean
+     @DependsOn("liquibase")
+     @ConditionalOnProperty(prefix = "ujcms", name = "data-sql-enabled", matchIfMissing = true)
+     public DataScriptInitializer databaseInitializer(
+-            Props props, DataSource dataSource, ResourceLoader resourceLoader, LuceneGenerator luceneGenerator,
++            Props props, @Qualifier(DataSourceConfig.PRIMARY_DS) DataSource dataSource,
++            ResourceLoader resourceLoader, LuceneGenerator luceneGenerator,
+             ConfigService configService, SiteService siteService, UserService userService) {
+         String checkTable = "ujcms_config";
+         return new DataScriptInitializer(dataSource, resourceLoader, luceneGenerator, configService, siteService,
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/SwaggerConfig.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/SwaggerConfig.java
+index 87a3ae6..dff2883 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/SwaggerConfig.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/SwaggerConfig.java
+@@ -4,17 +4,34 @@ import io.swagger.v3.oas.models.OpenAPI;
+ import io.swagger.v3.oas.models.info.Info;
+ import org.springdoc.core.models.GroupedOpenApi;
+ import org.springframework.beans.factory.annotation.Value;
++import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+ import org.springframework.context.annotation.Bean;
+ import org.springframework.context.annotation.Configuration;
++import org.springframework.context.annotation.Profile;
+ 
+ /**
+  * SpringDoc Swagger 配置
+  * <p>
++ * 多环境支持：
++ * <ul>
++ *   <li>开发环境(dev)：启用 Swagger 文档，便于接口调试</li>
++ *   <li>Docker环境(docker)：启用 Swagger 文档，便于容器化部署调试</li>
++ *   <li>生产环境(prod)：禁用 Swagger 文档，避免接口信息泄露</li>
++ * </ul>
++ * <p>
++ * 启用条件：
++ * <ul>
++ *   <li>Profile 为 dev 或 docker</li>
++ *   <li>配置项 springdoc.api-docs.enabled=true</li>
++ * </ul>
++ *
+  * <a href="https://github.com/springdoc/springdoc-openapi-demos/blob/master/springdoc-openapi-spring-boot-2-webmvc/src/main/java/org/springdoc/demo/app2/Application.java">springdoc-openapi Application.java</a>
+  *
+  * @author PONY
+  */
+ @Configuration
++@Profile({"dev", "docker"})
++@ConditionalOnProperty(name = "springdoc.api-docs.enabled", havingValue = "true", matchIfMissing = false)
+ public class SwaggerConfig {
+     /**
+      * 文档定义
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/TaskExecutorConfig.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/TaskExecutorConfig.java
+index 9a7fcb6..4a16d0c 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/TaskExecutorConfig.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/TaskExecutorConfig.java
+@@ -1,7 +1,28 @@
+ package com.ujcms.cms.core;
+ 
+ import java.time.Duration;
++import java.time.Instant;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Map;
++import java.util.Objects;
++import java.util.Set;
++import java.util.concurrent.ConcurrentHashMap;
++import java.util.concurrent.ScheduledFuture;
+ 
++import org.quartz.CronExpression;
++import org.quartz.CronScheduleBuilder;
++import org.quartz.Job;
++import org.quartz.JobBuilder;
++import org.quartz.JobDataMap;
++import org.quartz.JobDetail;
++import org.quartz.JobKey;
++import org.quartz.Scheduler;
++import org.quartz.SchedulerException;
++import org.quartz.Trigger;
++import org.quartz.TriggerBuilder;
++import org.quartz.TriggerKey;
++import org.quartz.impl.matchers.GroupMatcher;
+ import org.springframework.boot.autoconfigure.task.TaskExecutionAutoConfiguration;
+ import org.springframework.boot.autoconfigure.task.TaskExecutionProperties;
+ import org.springframework.boot.task.ThreadPoolTaskExecutorBuilder;
+@@ -12,6 +33,8 @@ import org.springframework.context.annotation.Primary;
+ import org.springframework.scheduling.annotation.AsyncAnnotationBeanPostProcessor;
+ import org.springframework.scheduling.annotation.EnableAsync;
+ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
++import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
++import org.springframework.util.StringUtils;
+ 
+ /**
+  * 任务执行器配置
+@@ -21,15 +44,6 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+ @Configuration
+ @EnableAsync
+ public class TaskExecutorConfig {
+-    /**
+-     * 默认任务执行器。
+-     * <p>
+-     * 用于代替 `@EnableAsync` 的
+-     * {@link TaskExecutorConfigurations#TaskExecutorConfiguration#applicationTaskExecutor(ThreadPoolTaskExecutorBuilder)} (ThreadPoolTaskExecutorBuilder)}
+-     * 因为增加了自定义的 `ThreadPoolTaskExecutor`，这个默认的 `ThreadPoolTaskExecutor` 就不会再创建了，需要自行创建。
+-     *
+-     * @see TaskExecutionAutoConfiguration
+-     */
+     @Lazy
+     @Primary
+     @Bean(name = {TaskExecutionAutoConfiguration.APPLICATION_TASK_EXECUTOR_BEAN_NAME,
+@@ -38,9 +52,6 @@ public class TaskExecutorConfig {
+         return builder.build();
+     }
+ 
+-    /**
+-     * 生成器任务执行器。为生成功能定义专门的任务执行器，和公用的任务执行器分开，以免相互影响。
+-     */
+     @Lazy
+     @Bean(name = "generatorTaskExecutor")
+     public ThreadPoolTaskExecutor generatorTaskExecutor(TaskExecutionProperties properties) {
+@@ -56,4 +67,284 @@ public class TaskExecutorConfig {
+         builder = builder.threadNamePrefix("task-generator-");
+         return builder.build();
+     }
++
++    @Bean
++    public ThreadPoolTaskScheduler threadPoolTaskScheduler() {
++        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
++        scheduler.setPoolSize(5);
++        scheduler.setThreadNamePrefix("task-scheduler-");
++        scheduler.setWaitForTasksToCompleteOnShutdown(true);
++        scheduler.setAwaitTerminationSeconds(60);
++        return scheduler;
++    }
++
++    @Bean
++    public RunnableDynamicTaskScheduler runnableDynamicTaskScheduler(ThreadPoolTaskScheduler threadPoolTaskScheduler) {
++        return new RunnableDynamicTaskScheduler(threadPoolTaskScheduler);
++    }
++
++    public static class RunnableDynamicTaskScheduler {
++        private final ThreadPoolTaskScheduler taskScheduler;
++        private final Map<String, TaskInfo> scheduledTasks = new ConcurrentHashMap<>();
++
++        public RunnableDynamicTaskScheduler(ThreadPoolTaskScheduler taskScheduler) {
++            this.taskScheduler = taskScheduler;
++        }
++
++        public void registerTask(String taskId, Runnable task, String cronExpression) {
++            cancelTask(taskId);
++            ScheduledFuture<?> future = taskScheduler.schedule(task,
++                    new org.springframework.scheduling.support.CronTrigger(cronExpression));
++            if (future != null) {
++                scheduledTasks.put(taskId, new TaskInfo(task, future));
++            }
++        }
++
++        public void registerFixedDelayTask(String taskId, Runnable task, Duration delay) {
++            cancelTask(taskId);
++            ScheduledFuture<?> future = taskScheduler.scheduleWithFixedDelay(task, delay);
++            if (future != null) {
++                scheduledTasks.put(taskId, new TaskInfo(task, future));
++            }
++        }
++
++        public void registerFixedRateTask(String taskId, Runnable task, Duration period) {
++            cancelTask(taskId);
++            ScheduledFuture<?> future = taskScheduler.scheduleAtFixedRate(task, period);
++            if (future != null) {
++                scheduledTasks.put(taskId, new TaskInfo(task, future));
++            }
++        }
++
++        public void registerDelayedTask(String taskId, Runnable task, Duration delay) {
++            cancelTask(taskId);
++            ScheduledFuture<?> future = taskScheduler.schedule(task,
++                    new org.springframework.scheduling.support.PeriodicTrigger(delay.toMillis(), true));
++            if (future != null) {
++                scheduledTasks.put(taskId, new TaskInfo(task, future));
++            }
++        }
++
++        public void registerOneTimeTask(String taskId, Runnable task, Instant startTime) {
++            cancelTask(taskId);
++            ScheduledFuture<?> future = taskScheduler.schedule(task, startTime);
++            if (future != null) {
++                scheduledTasks.put(taskId, new TaskInfo(task, future));
++            }
++        }
++
++        public void registerOneTimeDelayedTask(String taskId, Runnable task, Duration delay) {
++            registerOneTimeTask(taskId, task, Instant.now().plus(delay));
++        }
++
++        public void updateTaskCron(String taskId, String cronExpression) {
++            TaskInfo taskInfo = scheduledTasks.get(taskId);
++            if (taskInfo != null) {
++                registerTask(taskId, taskInfo.task, cronExpression);
++            }
++        }
++
++        public void cancelTask(String taskId) {
++            TaskInfo taskInfo = scheduledTasks.remove(taskId);
++            if (taskInfo != null) {
++                taskInfo.future.cancel(true);
++            }
++        }
++
++        public void cancelAll() {
++            scheduledTasks.keySet().forEach(this::cancelTask);
++        }
++
++        public boolean exists(String taskId) {
++            return scheduledTasks.containsKey(taskId);
++        }
++
++        public List<String> getRegisteredTaskIds() {
++            return new ArrayList<>(scheduledTasks.keySet());
++        }
++
++        public int getTaskCount() {
++            return scheduledTasks.size();
++        }
++
++        public boolean isCancelled(String taskId) {
++            TaskInfo taskInfo = scheduledTasks.get(taskId);
++            return taskInfo != null && taskInfo.future.isCancelled();
++        }
++
++        public boolean isDone(String taskId) {
++            TaskInfo taskInfo = scheduledTasks.get(taskId);
++            return taskInfo == null || taskInfo.future.isDone();
++        }
++
++        public boolean isRunning(String taskId) {
++            TaskInfo taskInfo = scheduledTasks.get(taskId);
++            if (taskInfo == null) {
++                return false;
++            }
++            return !taskInfo.future.isCancelled() && !taskInfo.future.isDone();
++        }
++
++        public long getDelay(String taskId) {
++            TaskInfo taskInfo = scheduledTasks.get(taskId);
++            if (taskInfo == null) {
++                return -1;
++            }
++            return taskInfo.future.getDelay(java.util.concurrent.TimeUnit.MILLISECONDS);
++        }
++
++        public TaskStatus getTaskStatus(String taskId) {
++            TaskInfo taskInfo = scheduledTasks.get(taskId);
++            if (taskInfo == null) {
++                return TaskStatus.NOT_FOUND;
++            }
++            if (taskInfo.future.isCancelled()) {
++                return TaskStatus.CANCELLED;
++            }
++            if (taskInfo.future.isDone()) {
++                return TaskStatus.COMPLETED;
++            }
++            return TaskStatus.RUNNING;
++        }
++
++        public void executeNow(String taskId) {
++            TaskInfo taskInfo = scheduledTasks.get(taskId);
++            if (taskInfo != null) {
++                taskScheduler.execute(taskInfo.task);
++            }
++        }
++
++        private static class TaskInfo {
++            final Runnable task;
++            final ScheduledFuture<?> future;
++
++            TaskInfo(Runnable task, ScheduledFuture<?> future) {
++                this.task = task;
++                this.future = future;
++            }
++        }
++
++        public enum TaskStatus {
++            RUNNING,
++            CANCELLED,
++            COMPLETED,
++            NOT_FOUND
++        }
++    }
++
++    @Bean
++    public DynamicTaskScheduler dynamicTaskScheduler(Scheduler scheduler) {
++        return new DynamicTaskScheduler(scheduler);
++    }
++
++    public static class DynamicTaskScheduler {
++        private static final String TRIGGER_SUFFIX = "Trigger";
++
++        private final Scheduler scheduler;
++
++        public DynamicTaskScheduler(Scheduler scheduler) {
++            this.scheduler = scheduler;
++        }
++
++        public void registerCronJob(String jobName, String jobGroup, Class<? extends Job> jobClass,
++                                    String cronExpression, JobDataMap jobDataMap) throws SchedulerException {
++            validateIdentity(jobName, jobGroup);
++            validateCronExpression(cronExpression);
++            Objects.requireNonNull(jobClass, "jobClass must not be null");
++            JobKey jobKey = JobKey.jobKey(jobName, jobGroup);
++            TriggerKey triggerKey = TriggerKey.triggerKey(buildTriggerName(jobName), jobGroup);
++            JobDetail jobDetail = JobBuilder.newJob(jobClass)
++                    .withIdentity(jobKey)
++                    .usingJobData(copyJobDataMap(jobDataMap))
++                    .storeDurably()
++                    .build();
++            Trigger trigger = TriggerBuilder.newTrigger()
++                    .withIdentity(triggerKey)
++                    .forJob(jobKey)
++                    .withSchedule(CronScheduleBuilder.cronSchedule(cronExpression))
++                    .build();
++            if (scheduler.checkExists(jobKey)) {
++                scheduler.addJob(jobDetail, true, true);
++                if (scheduler.checkExists(triggerKey)) {
++                    scheduler.rescheduleJob(triggerKey, trigger);
++                } else {
++                    scheduler.scheduleJob(trigger);
++                }
++                return;
++            }
++            scheduler.scheduleJob(jobDetail, Set.of(trigger), true);
++        }
++
++        public void registerCronJob(String jobName, String jobGroup, Class<? extends Job> jobClass,
++                                    String cronExpression) throws SchedulerException {
++            registerCronJob(jobName, jobGroup, jobClass, cronExpression, new JobDataMap());
++        }
++
++        public boolean unregisterJob(String jobName, String jobGroup) throws SchedulerException {
++            validateIdentity(jobName, jobGroup);
++            return scheduler.deleteJob(JobKey.jobKey(jobName, jobGroup));
++        }
++
++        public void pauseJob(String jobName, String jobGroup) throws SchedulerException {
++            validateIdentity(jobName, jobGroup);
++            scheduler.pauseJob(JobKey.jobKey(jobName, jobGroup));
++        }
++
++        public void resumeJob(String jobName, String jobGroup) throws SchedulerException {
++            validateIdentity(jobName, jobGroup);
++            scheduler.resumeJob(JobKey.jobKey(jobName, jobGroup));
++        }
++
++        public boolean exists(String jobName, String jobGroup) throws SchedulerException {
++            validateIdentity(jobName, jobGroup);
++            return scheduler.checkExists(JobKey.jobKey(jobName, jobGroup));
++        }
++
++        public Set<JobKey> getJobKeys(String jobGroup) throws SchedulerException {
++            if (!StringUtils.hasText(jobGroup)) {
++                throw new IllegalArgumentException("jobGroup must not be blank");
++            }
++            return scheduler.getJobKeys(GroupMatcher.groupEquals(jobGroup));
++        }
++
++        public Set<JobKey> getAllJobKeys() throws SchedulerException {
++            return scheduler.getJobKeys(GroupMatcher.anyGroup());
++        }
++
++        public List<String> getJobGroupNames() throws SchedulerException {
++            return scheduler.getJobGroupNames();
++        }
++
++        public void triggerJob(String jobName, String jobGroup) throws SchedulerException {
++            validateIdentity(jobName, jobGroup);
++            scheduler.triggerJob(JobKey.jobKey(jobName, jobGroup));
++        }
++
++        public Scheduler getScheduler() {
++            return scheduler;
++        }
++
++        private static String buildTriggerName(String jobName) {
++            return jobName + TRIGGER_SUFFIX;
++        }
++
++        private static JobDataMap copyJobDataMap(JobDataMap jobDataMap) {
++            return jobDataMap == null ? new JobDataMap() : new JobDataMap(jobDataMap);
++        }
++
++        private static void validateIdentity(String jobName, String jobGroup) {
++            if (!StringUtils.hasText(jobName)) {
++                throw new IllegalArgumentException("jobName must not be blank");
++            }
++            if (!StringUtils.hasText(jobGroup)) {
++                throw new IllegalArgumentException("jobGroup must not be blank");
++            }
++        }
++
++        private static void validateCronExpression(String cronExpression) {
++            if (!StringUtils.hasText(cronExpression) || !CronExpression.isValidExpression(cronExpression)) {
++                throw new IllegalArgumentException("Invalid cron expression: " + cronExpression);
++            }
++        }
++    }
+ }
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/aop/OperationLogAspect.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/aop/OperationLogAspect.java
+index 265b684..f139b3a 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/aop/OperationLogAspect.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/aop/OperationLogAspect.java
+@@ -57,7 +57,13 @@ public class OperationLogAspect {
+         OperationLog bean = operationLog(joinPoint);
+         bean.setResponseEntity(Constants.MAPPER.writeValueAsString(result));
+         bean.setStatus(OperationLog.STATUS_SUCCESS);
+-        service.asyncInsert(bean, bean.getExt());
++        // 创建OperationLogExt副本，确保线程安全
++        OperationLogExt ext = new OperationLogExt();
++        ext.setRequestUrl(bean.getExt().getRequestUrl());
++        ext.setRequestBody(bean.getExt().getRequestBody());
++        ext.setResponseEntity(bean.getExt().getResponseEntity());
++        ext.setExceptionStack(bean.getExt().getExceptionStack());
++        service.asyncInsert(bean, ext);
+     }
+ 
+     @AfterThrowing(pointcut = "pointcut()", throwing = "exception")
+@@ -65,7 +71,13 @@ public class OperationLogAspect {
+         OperationLog bean = operationLog(joinPoint);
+         bean.setResponseEntity(ExceptionUtils.getStackTrace(exception));
+         bean.setStatus(OperationLog.STATUS_FAILURE);
+-        service.asyncInsert(bean, bean.getExt());
++        // 创建OperationLogExt副本，确保线程安全
++        OperationLogExt ext = new OperationLogExt();
++        ext.setRequestUrl(bean.getExt().getRequestUrl());
++        ext.setRequestBody(bean.getExt().getRequestBody());
++        ext.setResponseEntity(bean.getExt().getResponseEntity());
++        ext.setExceptionStack(bean.getExt().getExceptionStack());
++        service.asyncInsert(bean, ext);
+     }
+ 
+     private OperationLog operationLog(JoinPoint joinPoint) throws JsonProcessingException {
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/component/ViewCountService.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/component/ViewCountService.java
+index 1327798..fcdad36 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/component/ViewCountService.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/component/ViewCountService.java
+@@ -12,6 +12,7 @@ import com.ujcms.common.web.Dates;
+ import org.apache.ibatis.session.ExecutorType;
+ import org.apache.ibatis.session.SqlSession;
+ import org.mybatis.spring.SqlSessionTemplate;
++import org.springframework.beans.factory.annotation.Qualifier;
+ import org.springframework.lang.Nullable;
+ import org.springframework.stereotype.Component;
+ 
+@@ -41,7 +42,7 @@ public class ViewCountService {
+ 
+     public ViewCountService(ArticleService articleService, ChannelService channelService, GlobalService globalService,
+                             ArticleBufferService articleBufferService, SiteBufferService siteBufferService,
+-                            SqlSessionTemplate sqlSessionTemplate) {
++                            @Qualifier("sqlSessionTemplate") SqlSessionTemplate sqlSessionTemplate) {
+         this.articleService = articleService;
+         this.channelService = channelService;
+         this.globalService = globalService;
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/service/OperationLogService.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/service/OperationLogService.java
+index 419f1b6..4b9dfeb 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/service/OperationLogService.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/core/service/OperationLogService.java
+@@ -42,10 +42,33 @@ public class OperationLogService implements SiteDeleteListener, UserDeleteListen
+     @Async
+     @Transactional(rollbackFor = Exception.class)
+     public void asyncInsert(OperationLog bean, OperationLogExt ext) {
+-        bean.setId(snowflakeSequence.nextId());
+-        mapper.insert(bean);
+-        ext.setId(bean.getId());
+-        extMapper.insert(ext);
++        // 创建新对象以避免修改传入的原始对象，保证线程安全
++        Long id = snowflakeSequence.nextId();
++        
++        OperationLog logBean = new OperationLog();
++        logBean.setId(id);
++        logBean.setSiteId(bean.getSiteId());
++        logBean.setUserId(bean.getUserId());
++        logBean.setModule(bean.getModule());
++        logBean.setName(bean.getName());
++        logBean.setType(bean.getType());
++        logBean.setRequestMethod(bean.getRequestMethod());
++        logBean.setIp(bean.getIp());
++        logBean.setCreated(bean.getCreated());
++        logBean.setAudit(bean.isAudit());
++        logBean.setStatus(bean.getStatus());
++        logBean.setUser(bean.getUser());
++        logBean.setSite(bean.getSite());
++        
++        OperationLogExt logExt = new OperationLogExt();
++        logExt.setId(id);
++        logExt.setRequestUrl(ext.getRequestUrl());
++        logExt.setRequestBody(ext.getRequestBody());
++        logExt.setResponseEntity(ext.getResponseEntity());
++        logExt.setExceptionStack(ext.getExceptionStack());
++        
++        mapper.insert(logBean);
++        extMapper.insert(logExt);
+     }
+ 
+     @Transactional(rollbackFor = Exception.class)
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/ContextConfig.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/ContextConfig.java
+index 2154094..009eb1f 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/ContextConfig.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/ContextConfig.java
+@@ -7,13 +7,10 @@ import org.mybatis.spring.annotation.MapperScan;
+ import org.springframework.beans.factory.InitializingBean;
+ import org.springframework.context.annotation.Configuration;
+ 
+-/**
+- * ContextConfig
+- *
+- * @author PONY
+- */
++import static com.ujcms.cms.core.MyBatisConfig.EXT_SQL_SESSION_FACTORY;
++
+ @Configuration
+-@MapperScan("com.ujcms.cms.ext.mapper")
++@MapperScan(basePackages = "com.ujcms.cms.ext.mapper", sqlSessionFactoryRef = EXT_SQL_SESSION_FACTORY)
+ public class ContextConfig implements InitializingBean {
+     private final SiteService siteService;
+     private final VoteService voteService;
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/component/VisitService.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/component/VisitService.java
+index 595b812..20233ab 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/component/VisitService.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/component/VisitService.java
+@@ -18,6 +18,7 @@ import com.ujcms.common.db.identifier.SnowflakeSequence;
+ import org.apache.ibatis.session.ExecutorType;
+ import org.apache.ibatis.session.SqlSession;
+ import org.mybatis.spring.SqlSessionTemplate;
++import org.springframework.beans.factory.annotation.Qualifier;
+ import org.springframework.scheduling.annotation.Async;
+ import org.springframework.stereotype.Component;
+ 
+@@ -30,6 +31,7 @@ import java.util.LinkedList;
+ import java.util.List;
+ import java.util.concurrent.atomic.AtomicBoolean;
+ 
++import static com.ujcms.cms.core.MyBatisConfig.EXT_SQL_SESSION_TEMPLATE;
+ import static com.ujcms.cms.core.component.ViewCountService.batchOperator;
+ import static com.ujcms.cms.ext.domain.VisitStat.*;
+ 
+@@ -49,9 +51,9 @@ public class VisitService {
+     private final SqlSessionTemplate sqlSessionTemplate;
+ 
+     public VisitService(VisitLogService visitLogService, VisitStatService visitStatService,
+-                        VisitPageService visitPageService, VisitTrendService visitTrendService,
+-                        GlobalService globalService, SnowflakeSequence snowflakeSequence,
+-                        SqlSessionTemplate sqlSessionTemplate) {
++                    VisitPageService visitPageService, VisitTrendService visitTrendService,
++                    GlobalService globalService, SnowflakeSequence snowflakeSequence,
++                    @Qualifier(EXT_SQL_SESSION_TEMPLATE) SqlSessionTemplate sqlSessionTemplate) {
+         this.visitLogService = visitLogService;
+         this.visitStatService = visitStatService;
+         this.visitPageService = visitPageService;
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/ExampleService.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/ExampleService.java
+index f0bbc41..b010427 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/ExampleService.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/ExampleService.java
+@@ -17,6 +17,8 @@ import org.springframework.lang.Nullable;
+ import org.springframework.stereotype.Service;
+ import org.springframework.transaction.annotation.Transactional;
+ 
++import static com.ujcms.cms.core.MyBatisConfig.EXT_TM;
++
+ /**
+  * 示例 Service
+  *
+@@ -32,23 +34,23 @@ public class ExampleService {
+         this.snowflakeSequence = snowflakeSequence;
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void insert(Example bean) {
+         bean.setId(snowflakeSequence.nextId());
+         mapper.insert(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void update(Example bean) {
+         mapper.update(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(Long id) {
+         return mapper.delete(id);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(List<Long> ids) {
+         return ids.stream().filter(Objects::nonNull).mapToInt(this::delete).sum();
+     }
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/ImportDataService.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/ImportDataService.java
+index 1912211..daf86ed 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/ImportDataService.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/ImportDataService.java
+@@ -18,6 +18,8 @@ import org.springframework.lang.Nullable;
+ import org.springframework.stereotype.Service;
+ import org.springframework.transaction.annotation.Transactional;
+ 
++import static com.ujcms.cms.core.MyBatisConfig.EXT_TM;
++
+ import java.sql.ResultSet;
+ import java.sql.SQLException;
+ import java.time.OffsetDateTime;
+@@ -53,7 +55,7 @@ public class ImportDataService {
+         return mapper.selectByOrigId(origId);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void insertChannel(ResultSet rs, List<String> columns, Long siteId, Long channelModelId, Long articleModelId)
+             throws SQLException {
+         String id = getRsStringRequired(rs, columns, "id_");
+@@ -123,7 +125,7 @@ public class ImportDataService {
+         insert(importData);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void insertArticle(ResultSet rs, List<String> columns, Long siteId, Long orgId, Long userId, Long channelId)
+             throws SQLException {
+         // String id = getRsStringRequired(rs, columns, "id_")
+@@ -209,28 +211,28 @@ public class ImportDataService {
+         articleService.insert(article, userId, Collections.emptyList());
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void deleteByType(Short type) {
+         mapper.deleteByType(type);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void insert(ImportData bean) {
+         bean.setId(snowflakeSequence.nextId());
+         mapper.insert(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void update(ImportData bean) {
+         mapper.update(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(Long id) {
+         return mapper.delete(id);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(List<Long> ids) {
+         return ids.stream().filter(Objects::nonNull).mapToInt(this::delete).sum();
+     }
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/MessageBoardService.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/MessageBoardService.java
+index 615efcd..1bce304 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/MessageBoardService.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/MessageBoardService.java
+@@ -15,6 +15,8 @@ import org.springframework.lang.Nullable;
+ import org.springframework.stereotype.Service;
+ import org.springframework.transaction.annotation.Transactional;
+ 
++import static com.ujcms.cms.core.MyBatisConfig.EXT_TM;
++
+ import java.util.List;
+ import java.util.Objects;
+ 
+@@ -36,7 +38,7 @@ public class MessageBoardService {
+         this.snowflakeSequence = snowflakeSequence;
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void insert(MessageBoard bean, Long userId, String ip) {
+         bean.setId(snowflakeSequence.nextId());
+         bean.setUserId(userId);
+@@ -45,19 +47,19 @@ public class MessageBoardService {
+         attachmentService.insertRefer(GeneratedMessageBoard.TABLE_NAME,bean.getId(), bean.getAttachmentUrls());
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void update(MessageBoard bean) {
+         bean.setReplied(StringUtils.isNotBlank(bean.getReplyText()));
+         mapper.update(bean);
+         attachmentService.updateRefer(GeneratedMessageBoard.TABLE_NAME, bean.getId(), bean.getAttachmentUrls());
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(Long id) {
+         return mapper.delete(id);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(List<Long> ids) {
+         return ids.stream().filter(Objects::nonNull).mapToInt(this::delete).sum();
+     }
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/MessageBoardTypeService.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/MessageBoardTypeService.java
+index 4839b8d..8fdb686 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/MessageBoardTypeService.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/MessageBoardTypeService.java
+@@ -13,6 +13,8 @@ import org.springframework.lang.Nullable;
+ import org.springframework.stereotype.Service;
+ import org.springframework.transaction.annotation.Transactional;
+ 
++import static com.ujcms.cms.core.MyBatisConfig.EXT_TM;
++
+ import java.util.List;
+ import java.util.Objects;
+ 
+@@ -31,29 +33,29 @@ public class MessageBoardTypeService {
+         this.snowflakeSequence = snowflakeSequence;
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void insert(MessageBoardType bean) {
+         bean.setId(snowflakeSequence.nextId());
+         bean.setOrder(bean.getId());
+         mapper.insert(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void update(MessageBoardType bean) {
+         mapper.update(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void moveOrder(Long fromId, Long toId) {
+         OrderEntityUtils.move(mapper, fromId, toId);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(Long id) {
+         return mapper.delete(id);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(List<Long> ids) {
+         return ids.stream().filter(Objects::nonNull).mapToInt(this::delete).sum();
+     }
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/SurveyFeedbackService.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/SurveyFeedbackService.java
+index 3766409..02c421e 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/SurveyFeedbackService.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/SurveyFeedbackService.java
+@@ -12,6 +12,8 @@ import org.springframework.lang.Nullable;
+ import org.springframework.stereotype.Service;
+ import org.springframework.transaction.annotation.Transactional;
+ 
++import static com.ujcms.cms.core.MyBatisConfig.EXT_TM;
++
+ import java.time.OffsetDateTime;
+ 
+ /**
+@@ -35,19 +37,19 @@ public class SurveyFeedbackService {
+         this.mapper = mapper;
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void insert(SurveyFeedback bean) {
+         bean.setId(snowflakeSequence.nextId());
+         mapper.insert(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void insertItem(SurveyItemFeedback bean) {
+         bean.setId(snowflakeSequence.nextId());
+         itemMapper.insert(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void insertOption(SurveyOptionFeedback bean) {
+         bean.setId(snowflakeSequence.nextId());
+         optionMapper.insert(bean);
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/SurveyService.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/SurveyService.java
+index da58b8d..8a76098 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/SurveyService.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/SurveyService.java
+@@ -16,6 +16,8 @@ import org.springframework.lang.Nullable;
+ import org.springframework.stereotype.Service;
+ import org.springframework.transaction.annotation.Transactional;
+ 
++import static com.ujcms.cms.core.MyBatisConfig.EXT_TM;
++
+ import java.util.List;
+ import java.util.Map;
+ import java.util.Optional;
+@@ -37,7 +39,7 @@ public class SurveyService {
+         this.mapper = mapper;
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void cast(Long id, Map<Long, List<Long>> optionMap, Map<Long, String> essayMap,
+                      Long siteId, @Nullable Long userId, String ip, long cookie) {
+         mapper.cast(id);
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitLogService.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitLogService.java
+index 0277efb..a3f4d2c 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitLogService.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitLogService.java
+@@ -10,6 +10,8 @@ import org.springframework.lang.Nullable;
+ import org.springframework.stereotype.Service;
+ import org.springframework.transaction.annotation.Transactional;
+ 
++import static com.ujcms.cms.core.MyBatisConfig.EXT_TM;
++
+ import com.github.pagehelper.Page;
+ import com.github.pagehelper.page.PageMethod;
+ import com.ujcms.cms.core.listener.SiteDeleteListener;
+@@ -40,28 +42,28 @@ public class VisitLogService implements SiteDeleteListener, UserDeleteListener {
+         this.seqService = seqService;
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void insert(VisitLog bean) {
+         bean.setId(seqService.getNextLongVal(GeneratedVisitLog.TABLE_NAME));
+         mapper.insert(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void update(VisitLog bean) {
+         mapper.update(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(Long id) {
+         return mapper.delete(id);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(List<Long> ids) {
+         return ids.stream().filter(Objects::nonNull).mapToInt(this::delete).sum();
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void deleteBeforeDate(OffsetDateTime date) {
+         mapper.deleteBeforeDate(date);
+     }
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitPageService.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitPageService.java
+index d08bcc3..2f2c3d8 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitPageService.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitPageService.java
+@@ -14,6 +14,8 @@ import org.springframework.lang.Nullable;
+ import org.springframework.stereotype.Service;
+ import org.springframework.transaction.annotation.Transactional;
+ 
++import static com.ujcms.cms.core.MyBatisConfig.EXT_TM;
++
+ import java.util.List;
+ import java.util.Objects;
+ 
+@@ -32,28 +34,28 @@ public class VisitPageService implements SiteDeleteListener {
+         this.seqService = seqService;
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void insert(VisitPage bean) {
+         bean.setId(seqService.getNextLongVal(GeneratedVisitPage.TABLE_NAME));
+         mapper.insert(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void update(VisitPage bean) {
+         mapper.update(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(Long id) {
+         return mapper.delete(id);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void deleteByDateString(String dateString, Short type) {
+         mapper.deleteByDateString(dateString, type);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(List<Long> ids) {
+         return ids.stream().filter(Objects::nonNull).mapToInt(this::delete).sum();
+     }
+@@ -81,7 +83,7 @@ public class VisitPageService implements SiteDeleteListener {
+         return PageMethod.startPage(page, pageSize).doSelectPage(() -> mapper.statByDate(siteId, type, begin, end));
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void deleteBeforeDateString(String dataString) {
+         mapper.deleteBeforeDateString(dataString);
+     }
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitStatService.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitStatService.java
+index 0d7a74b..1601574 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitStatService.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitStatService.java
+@@ -10,6 +10,8 @@ import org.springframework.lang.Nullable;
+ import org.springframework.stereotype.Service;
+ import org.springframework.transaction.annotation.Transactional;
+ 
++import static com.ujcms.cms.core.MyBatisConfig.EXT_TM;
++
+ import com.github.pagehelper.Page;
+ import com.github.pagehelper.page.PageMethod;
+ import com.ujcms.cms.core.listener.SiteDeleteListener;
+@@ -36,23 +38,23 @@ public class VisitStatService implements SiteDeleteListener {
+         this.snowflakeSequence = snowflakeSequence;
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void insert(VisitStat bean) {
+         bean.setId(snowflakeSequence.nextId());
+         mapper.insert(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void update(VisitStat bean) {
+         mapper.update(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(Long id) {
+         return mapper.delete(id);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(List<Long> ids) {
+         return ids.stream().filter(Objects::nonNull).mapToInt(this::delete).sum();
+     }
+@@ -101,12 +103,12 @@ public class VisitStatService implements SiteDeleteListener {
+                 date -> date.plusDays(1), VisitStat::new);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void deleteBeforeDateString(String dataString) {
+         mapper.deleteBeforeDateString(dataString);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void deleteByDateString(String dateString, @Nullable Short type) {
+         mapper.deleteByDateString(dateString, type);
+     }
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitTrendService.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitTrendService.java
+index 8472fe8..27230a0 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitTrendService.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VisitTrendService.java
+@@ -15,6 +15,8 @@ import org.springframework.lang.Nullable;
+ import org.springframework.stereotype.Service;
+ import org.springframework.transaction.annotation.Transactional;
+ 
++import static com.ujcms.cms.core.MyBatisConfig.EXT_TM;
++
+ import java.time.OffsetDateTime;
+ import java.util.List;
+ import java.util.Objects;
+@@ -36,33 +38,33 @@ public class VisitTrendService implements SiteDeleteListener {
+         this.snowflakeSequence = snowflakeSequence;
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void insert(VisitTrend bean) {
+         bean.setId(snowflakeSequence.nextId());
+         mapper.insert(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void update(VisitTrend bean) {
+         mapper.update(bean);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(Long id) {
+         return mapper.delete(id);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(List<Long> ids) {
+         return ids.stream().filter(Objects::nonNull).mapToInt(this::delete).sum();
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void deleteBeforeDateString(String dateString, short period) {
+         mapper.deleteBeforeDateString(dateString, period);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void deleteByDateString(String dateString) {
+         mapper.deleteByDateString(dateString);
+     }
+diff --git a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VoteService.java b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VoteService.java
+index 1510103..e5e0b51 100755
+--- a/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VoteService.java
++++ b/ujcms-main/ujcms-cms/src/main/java/com/ujcms/cms/ext/service/VoteService.java
+@@ -20,6 +20,8 @@ import org.springframework.lang.Nullable;
+ import org.springframework.stereotype.Service;
+ import org.springframework.transaction.annotation.Transactional;
+ 
++import static com.ujcms.cms.core.MyBatisConfig.EXT_TM;
++
+ import java.util.Collections;
+ import java.util.List;
+ import java.util.Objects;
+@@ -65,7 +67,7 @@ public class VoteService implements SiteDeleteListener {
+         }
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void insert(Vote bean, List<VoteOption> options) {
+         bean.setId(snowflakeSequence.nextId());
+         bean.setOrder(bean.getId());
+@@ -73,24 +75,24 @@ public class VoteService implements SiteDeleteListener {
+         updateVoteOptions(bean.getId(), options);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void update(Vote bean, List<VoteOption> options) {
+         mapper.update(bean);
+         updateVoteOptions(bean.getId(), options);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void moveOrder(Long fromId, Long toId) {
+         OrderEntityUtils.move(mapper, fromId, toId);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(Long id) {
+         optionMapper.deleteByVoteId(id, Collections.emptyList());
+         return mapper.delete(id);
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public int delete(List<Long> ids) {
+         return ids.stream().filter(Objects::nonNull).mapToInt(this::delete).sum();
+     }
+@@ -113,7 +115,7 @@ public class VoteService implements SiteDeleteListener {
+         return PageMethod.startPage(page, pageSize).doSelectPage(() -> selectList(args));
+     }
+ 
+-    @Transactional(rollbackFor = Exception.class)
++    @Transactional(transactionManager = EXT_TM, rollbackFor = Exception.class)
+     public void cast(Long id, List<Long> optionIds,
+                      Long siteId, @Nullable Long userId, String ip, long cookie) {
+         String refOption = optionIds.stream().map(Object::toString).collect(Collectors.joining(","));
+diff --git a/ujcms-main/ujcms-code-generator/src/main/java/com/ujcms/generator/mybatis/model/BaseService.java b/ujcms-main/ujcms-code-generator/src/main/java/com/ujcms/generator/mybatis/model/BaseService.java
+index 7843baf..abb5ddc 100755
+--- a/ujcms-main/ujcms-code-generator/src/main/java/com/ujcms/generator/mybatis/model/BaseService.java
++++ b/ujcms-main/ujcms-code-generator/src/main/java/com/ujcms/generator/mybatis/model/BaseService.java
+@@ -56,6 +56,7 @@ public class BaseService extends AbstractJavaGenerator {
+         topLevelClass.addImportedType("org.springframework.lang.Nullable");
+         topLevelClass.addImportedType("org.springframework.stereotype.Service");
+         topLevelClass.addImportedType("org.springframework.transaction.annotation.Transactional");
++        topLevelClass.addImportedType("com.ujcms.cms.core.MyBatisConfig");
+         if (pageable) {
+             topLevelClass.addImportedType("com.github.pagehelper.Page");
+         }
+@@ -98,7 +99,7 @@ public class BaseService extends AbstractJavaGenerator {
+         // insert 方法
+         Method insert = new Method("insert");
+         insert.setVisibility(JavaVisibility.PUBLIC);
+-        insert.addAnnotation("@Transactional(rollbackFor = Exception.class)");
++        insert.addAnnotation("@Transactional(transactionManager = MyBatisConfig.PRIMARY_TM, rollbackFor = Exception.class)");
+         insert.addParameter(new Parameter(new FullyQualifiedJavaType(introspectedTable.getBaseRecordType()), "bean"));
+         insert.addBodyLine("bean.setId(snowflakeSequence.nextId());");
+         if ("true".equalsIgnoreCase(introspectedTable.getTableConfigurationProperty("order"))) {
+@@ -109,7 +110,7 @@ public class BaseService extends AbstractJavaGenerator {
+         // update 方法
+         Method update = new Method("update");
+         update.setVisibility(JavaVisibility.PUBLIC);
+-        update.addAnnotation("@Transactional(rollbackFor = Exception.class)");
++        update.addAnnotation("@Transactional(transactionManager = MyBatisConfig.PRIMARY_TM, rollbackFor = Exception.class)");
+         update.addParameter(new Parameter(new FullyQualifiedJavaType(introspectedTable.getBaseRecordType()), "bean"));
+         update.addBodyLine("mapper.update(bean);");
+         topLevelClass.addMethod(update);
+@@ -118,7 +119,7 @@ public class BaseService extends AbstractJavaGenerator {
+             topLevelClass.addImportedType("com.ujcms.common.db.order.OrderEntityUtils");
+             Method moveOrder = new Method("moveOrder");
+             moveOrder.setVisibility(JavaVisibility.PUBLIC);
+-            moveOrder.addAnnotation("@Transactional(rollbackFor = Exception.class)");
++            moveOrder.addAnnotation("@Transactional(transactionManager = MyBatisConfig.PRIMARY_TM, rollbackFor = Exception.class)");
+             moveOrder.addParameter(new Parameter(new FullyQualifiedJavaType("Long"), "fromId"));
+             moveOrder.addParameter(new Parameter(new FullyQualifiedJavaType("Long"), "toId"));
+             moveOrder.addBodyLine("OrderEntityUtils.move(mapper, fromId, toId);");
+@@ -128,7 +129,7 @@ public class BaseService extends AbstractJavaGenerator {
+         Method delete = new Method("delete");
+         delete.setVisibility(JavaVisibility.PUBLIC);
+         delete.setReturnType(new FullyQualifiedJavaType("int"));
+-        delete.addAnnotation("@Transactional(rollbackFor = Exception.class)");
++        delete.addAnnotation("@Transactional(transactionManager = MyBatisConfig.PRIMARY_TM, rollbackFor = Exception.class)");
+         delete.addParameter(new Parameter(new FullyQualifiedJavaType("Long"), "id"));
+         delete.addBodyLine("return mapper.delete(id);");
+         topLevelClass.addMethod(delete);
+@@ -136,7 +137,7 @@ public class BaseService extends AbstractJavaGenerator {
+         Method deleteAll = new Method("delete");
+         deleteAll.setVisibility(JavaVisibility.PUBLIC);
+         deleteAll.setReturnType(new FullyQualifiedJavaType("int"));
+-        deleteAll.addAnnotation("@Transactional(rollbackFor = Exception.class)");
++        deleteAll.addAnnotation("@Transactional(transactionManager = MyBatisConfig.PRIMARY_TM, rollbackFor = Exception.class)");
+         FullyQualifiedJavaType idsType = new FullyQualifiedJavaType("List");
+         idsType.addTypeArgument(new FullyQualifiedJavaType("Long"));
+         deleteAll.addParameter(new Parameter(idsType, "ids"));
+diff --git a/ujcms-main/ujcms-starter/src/main/resources/application.yaml b/ujcms-main/ujcms-starter/src/main/resources/application.yaml
+index 17a16f8..76163d1 100755
+--- a/ujcms-main/ujcms-starter/src/main/resources/application.yaml
++++ b/ujcms-main/ujcms-starter/src/main/resources/application.yaml
+@@ -14,6 +14,11 @@ spring.datasource.username: root
+ spring.datasource.password: password
+ # 数据库驱动。常用数据库（如MySQL、PostegreSQL、Oracle）可通过jdbc url自动判断，不用指定。无法自动判断时（如国产数据库），需要手动指定。
+ #spring.datasource.driver-class-name: com.mysql.cj.jdbc.Driver
++# 扩展数据源配置（多数据源）
++spring.datasource.ext.url: jdbc:mysql://127.0.0.1:3306/ujcms_ext?serverTimezone=Asia/Shanghai&characterEncoding=UTF-8&nullCatalogMeansCurrent=true
++spring.datasource.ext.username: root
++spring.datasource.ext.password: password
++#spring.datasource.ext.driver-class-name: com.mysql.cj.jdbc.Driver
+ # 执行初始化脚本的数据库类型。
+ ujcms.data-sql-platform: mysql
+ # 数据库类型（用于数据库备份）。支持 mysql、postgresql、kingbase、opengauss
